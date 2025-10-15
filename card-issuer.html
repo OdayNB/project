@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Discounty — Issue Card (Front, CR80 precise)</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Tajawal:wght@400;700;800&display=swap" rel="stylesheet">
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dom-to-image-more/3.2.0/dom-to-image-more.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+
+<style>
+:root{
+  --trial:#16c6be; --saver:#ffb020; --power:#7c3aed;
+  --ink:#0f172a; --mut:#64748b; --paper:#fff; --b:#e6edf3; --bg:#f6f9fb;
+  --shadow:0 18px 40px rgba(4,16,28,.08);
+  /* CR80 @300DPI => 1011×638 px, corner radius 3.18mm ≈ 37.6px */
+  --w:1011px; --h:638px; --radius:38px; /* rounds to nearest px */
+  --pad:48px; --gut:16px; --plan:#16c6be;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; padding:18px; background:var(--bg); color:var(--ink);
+  font-family:"Inter","Tajawal",system-ui,-apple-system,Segoe UI,Roboto,Arial;
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+  print-color-adjust:exact; -webkit-print-color-adjust:exact;
+}
+.page{max-width:1100px;margin:0 auto}
+.header{display:flex;align-items:center;gap:12px;justify-content:center;margin:0 auto 16px}
+.logo-chip{
+  height:38px;min-width:138px;border-radius:10px;padding:0 12px;display:grid;place-items:center;
+  background:linear-gradient(135deg,var(--plan),color-mix(in srgb,var(--plan) 70%, #0aa));color:#fff;
+  font-weight:900;letter-spacing:.4px;box-shadow:0 10px 26px color-mix(in srgb,var(--plan) 35%, transparent)
+}
+.h-badge{background:#eafdfb;color:#0b6f69;border-radius:999px;padding:6px 10px;font-weight:800;font-size:12px}
+.card{background:var(--paper);border:1px solid var(--b);border-radius:18px;box-shadow:var(--shadow);padding:18px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:780px){ .grid{grid-template-columns:1fr} }
+label{display:block;font-weight:800;color:var(--mut);font-size:13px;margin:0 0 6px}
+input,textarea,select{width:100%;padding:12px 14px;border:1px solid #dbe5ee;border-radius:14px;font-size:14px;background:#fff;outline:none}
+input:focus,textarea:focus,select:focus{border-color:var(--plan);box-shadow:0 0 0 3px color-mix(in srgb,var(--plan) 25%, transparent)}
+textarea{min-height:84px;resize:vertical}
+.row-4{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:14px}
+@media(max-width:980px){ .row-4{grid-template-columns:1fr 1fr} }
+@media(max-width:580px){ .row-4{grid-template-columns:1fr} }
+.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.btn{
+  appearance:none;border:0;cursor:pointer;background:linear-gradient(135deg,var(--plan),color-mix(in srgb,var(--plan) 70%, #000));
+  color:#fff;padding:12px 16px;border-radius:14px;font-weight:900;box-shadow:0 12px 26px color-mix(in srgb,var(--plan) 28%, transparent);
+  transition:filter .15s ease, transform .06s ease
+}
+.btn:hover{filter:brightness(.97)} .btn:active{transform:scale(.985)}
+.btn--ghost{background:#fff;color:var(--ink);border:1px solid var(--b);box-shadow:none}
+.note{color:#667085;font-size:12px}
+.result{display:none;margin-top:16px;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.qrbox{width:180px;height:180px;display:grid;place-items:center;border:1px dashed #bfeeed;border-radius:16px;background:#fff}
+
+/* Canvas */
+.export-wrap{width:100%;overflow:auto}
+.canvas{
+  width:var(--w);height:var(--h);margin:8px auto;border-radius:var(--radius);
+  position:relative;overflow:hidden;background:#0e1117;border:1px solid #0b1220;box-shadow:var(--shadow)
+}
+.canvas.exporting, .canvas.exporting *{ box-shadow:none !important; filter:none !important }
+.canvas .safe{
+  position:absolute;left:var(--pad);top:var(--pad);right:var(--pad);bottom:var(--pad);
+  display:grid;grid-template-columns:560px 1fr;gap:var(--gut);z-index:2
+}
+.canvas::before{
+  content:"";position:absolute;inset:0;z-index:0;
+  background:
+    radial-gradient(1200px 600px at -10% -25%, rgba(255,255,255,.05), transparent 60%),
+    linear-gradient(100deg,#0d1016 0 44%, var(--plan) 44% 100%);
+}
+.secure-svg{position:absolute;inset:0;pointer-events:none;opacity:.5;z-index:1}
+.holo{
+  position:absolute;top:20px;right:20px;width:80px;height:80px;border-radius:18px;z-index:3;
+  background:
+    conic-gradient(from 0deg, rgba(255,255,255,.0), color-mix(in srgb,var(--plan) 35%, transparent), rgba(255,255,255,.0), rgba(124,58,237,.25)),
+    linear-gradient(135deg, rgba(255,255,255,.38), rgba(255,255,255,0));
+  border:1px solid rgba(255,255,255,.25);mix-blend-mode:overlay;backdrop-filter:blur(2px)
+}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.brand img{height:42px;width:auto;border-radius:8px;box-shadow:0 8px 16px rgba(0,0,0,.25)}
+.brand .word{font-size:44px;line-height:1;font-weight:900;color:#fff;letter-spacing:.6px}
+.ribbon{
+  display:inline-flex;align-items:center;gap:10px;margin-bottom:18px;
+  background:rgba(255,255,255,.12);color:#eafffd;border:1px solid rgba(255,255,255,.18);
+  padding:8px 14px;border-radius:999px;font-weight:900;font-size:18px;backdrop-filter:blur(6px)
+}
+.hero{color:#fff}
+.hero h1{margin:0 0 10px;font-size:56px;line-height:1.02}
+.hero p{margin:0;font-size:20px;color:#cbd5e1}
+
+/* Right stack */
+.stack{display:grid;grid-template-rows:auto auto 1fr auto;gap:16px;align-content:start}
+.info{background:rgba(255,255,255,.94);border:1px solid rgba(255,255,255,.6);border-radius:16px;padding:14px 16px;box-shadow:0 14px 30px rgba(0,0,0,.18)}
+.info dl{display:grid;grid-template-columns:140px 1fr;gap:6px 12px;margin:0}
+.info dt{font-weight:800;color:#334155}
+.info dd{margin:0;font-weight:800;color:#0f172a}
+.qr{display:grid;grid-template-rows:auto auto;gap:8px;justify-items:end}
+.serial{justify-self:end;display:inline-flex;align-items:center;gap:8px;background:#0c111a;color:#fff;border-radius:999px;padding:6px 10px;font-weight:900;box-shadow:0 10px 24px rgba(0,0,0,.45)}
+.qrbox-card{width:172px;height:172px;border-radius:16px;border:1px dashed rgba(0,0,0,.45);display:grid;place-items:center;background:#fff;box-shadow:0 12px 28px rgba(0,0,0,.35)}
+.qrbox-card img{width:148px;height:148px}
+.instructions{background:rgba(255,255,255,.965);border:1px solid rgba(255,255,255,.65);border-radius:16px;padding:10px 12px;color:#0f172a;box-shadow:0 14px 28px rgba(0,0,0,.16)}
+.instructions b{display:block;margin-bottom:6px;font-size:14.5px}
+.instructions ul{margin:0;padding:0;list-style:disc;list-style-position:inside;direction:rtl;text-align:right;font-size:12.6px;line-height:1.55;letter-spacing:.1px}
+.instructions li{margin:2px 0}
+.site{justify-self:end;align-self:end;font-weight:900;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.35)}
+.microbelt{
+  position:absolute;left:-18%;right:-18%;top:56%;transform:rotate(-8deg);z-index:1;
+  background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)),
+             repeating-linear-gradient(90deg, rgba(255,255,255,.9) 0 22px, rgba(255,255,255,.9) 22px 22px);
+  color:#071b1b;padding:6px 0;font-size:10px;letter-spacing:3px;text-align:center;mix-blend-mode:multiply;opacity:.16
+}
+.watermark{position:absolute;left:44%;bottom:-12px;font-size:148px;font-weight:900;color:rgba(255,255,255,.05);letter-spacing:4px;pointer-events:none;transform:rotate(-10deg);z-index:1}
+#exportBtns{display:none}
+.freeze *{animation:none !important;transition:none !important;filter:none !important}
+.secure-svg{width:100%;height:100%}
+</style>
+</head>
+<body>
+  <main class="page">
+    <header class="header">
+      <div class="logo-chip">DISCOUNTY</div>
+      <span class="h-badge">Admin only</span>
+    </header>
+
+    <section class="card">
+      <div class="grid">
+        <div><label>Buyer name (optional)</label><input id="buyer_name" placeholder="e.g. Ahmed"></div>
+        <div><label>Buyer phone (optional)</label><input id="buyer_phone" placeholder="+961…" inputmode="tel" dir="ltr"></div>
+        <div><label>Buyer address (optional)</label><textarea id="buyer_address" placeholder="City, street, notes…"></textarea></div>
+        <div class="row-4">
+          <div><label>Validity (days)</label><input id="expires_days" type="number" min="1" value="90" dir="ltr"></div>
+          <div><label>Admin secret</label><input id="admin_secret" type="password" placeholder="ADMIN SECRET" dir="ltr"></div>
+          <div>
+            <label>Plan</label>
+            <select id="plan_code">
+              <option value="SINGLE">Trial card — 1 use ($1)</option>
+              <option value="P5x10" selected>Saver card — up to 10 uses ($5)</option>
+              <option value="P10x30">Power Saver — up to 30 uses ($10)</option>
+            </select>
+          </div>
+          <div><label>Logo URL (optional)</label><input id="logo_url" placeholder="https://…/logo.png" dir="ltr"></div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn" id="issue">Issue card</button>
+        <button class="btn btn--ghost" id="batch50">Issue 50 cards (no names)</button>
+        <span class="note">Exports a CR80-precise front card (PNG/PDF) with secure background & measured spacing.</span>
+      </div>
+
+      <div class="result" id="result">
+        <div class="qrbox"><div id="qrcode"></div></div>
+        <div style="min-width:260px">
+          <div><b>Scan link:</b> <a id="scan_link" target="_blank" rel="noopener"></a></div>
+          <div class="actions" style="margin-top:10px">
+            <button class="btn" id="downloadQR">Download QR</button>
+            <a id="waLink" class="btn btn--ghost" target="_blank" rel="noopener">Send via WhatsApp</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="export-wrap">
+      <div id="front" class="canvas" aria-label="Discounty card — front" style="display:none">
+        <svg class="secure-svg" id="secSvg" viewBox="0 0 1011 638" preserveAspectRatio="none"></svg>
+        <div class="holo" aria-hidden="true"></div>
+
+        <div class="safe">
+          <div>
+            <div class="brand">
+              <img id="cardLogo" src="logo.png" alt="Discounty" onerror="this.src='https://dummyimage.com/120x40/16c6be/ffffff&text=DISCOUNTY'">
+              <div class="word">DISCOUNTY</div>
+            </div>
+            <div class="ribbon" id="planRibbon">—</div>
+            <div class="hero">
+              <h1>% DISCOUNTS</h1>
+              <p>All active discounts are on our website • fast & smart savings</p>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="info"><dl id="kv"></dl></div>
+
+            <div class="qr">
+              <div class="serial" id="serialChip">SN: —</div>
+              <div class="qrbox-card"><img id="qrImg" alt="QR" width="148" height="148"></div>
+            </div>
+
+            <div class="instructions" dir="rtl" lang="ar">
+              <b>طريقة الاستخدام</b>
+              <ul>
+                <li>قدّم البطاقة للشريك واسمح لهم بمسح رمز QR.</li>
+                <li>يتم تحديث عدد الاستخدامات المتبقية تلقائيًا بعد كل عملية.</li>
+                <li>جميع نسب الخصم مذكورة على موقعنا الإلكتروني.</li>
+              </ul>
+            </div>
+
+            <div class="site">www.discountycard.com</div>
+          </div>
+        </div>
+
+        <div class="microbelt" id="microbelt">• DISCOUNTY • SECURE • DISCOUNTY • SECURE •</div>
+        <div class="watermark">DISCOUNTY</div>
+      </div>
+
+      <div class="actions" id="exportBtns">
+        <button class="btn" id="dlPng">Download FRONT (PNG)</button>
+        <button class="btn btn--ghost" id="dlPdf">Export PDF (CR80)</button>
+      </div>
+    </section>
+  </main>
+
+<!-- مهم: dir="ltr" يمنع تسلل محارف RTL إلى الجافاسكربت -->
+<script dir="ltr" type="text/javascript">
+"use strict";
+
+/* CONFIG */
+const SUPABASE_URL = "https://tcjftggxzmhbkbgvjuxl.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRjamZ0Z2d4em1oYmtiZ3ZqdXhsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTc4NTAxNTQsImV4cCI6MjA3MzQyNjE1NH0.Zn8EqFg0A_253et-YzNKZZQi9vZCa24km7wf6NAuVQs";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const SCAN_BASE = "https://discountyv7.netlify.app/index.html";
+const ADMIN_SECRET_HINT = "fonction";
+
+/* Export constants */
+const PDF_DPI=300, CR80_W_MM=85.6, CR80_H_MM=54, PNG_SCALE=3;
+
+const fmtDate = d => new Date(d).toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
+
+/* QR to <img> */
+function makeQRToImg(el, text, size=148){
+  const tmp = document.createElement('div');
+  new QRCode(tmp,{ text, width:size, height:size, correctLevel:QRCode.CorrectLevel.M, colorDark:'#111', colorLight:'#fff' });
+  const canv = tmp.querySelector('canvas');
+  el.src = canv ? canv.toDataURL('image/png') : tmp.querySelector('img').src;
+}
+
+/* Wait assets */
+async function waitAssetsReady(rootEl){
+  if (document.fonts && document.fonts.ready) { try{ await document.fonts.ready; }catch(e){} }
+  const imgs=[...rootEl.querySelectorAll('img')];
+  await Promise.all(imgs.map(img=>new Promise(r=>{if(img.complete) return r(); img.onload=img.onerror=()=>r();})));
+  await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,60)));
+}
+
+/* PNG exact (fixed pixel size) */
+async function nodeToPngExact(node, scale=PNG_SCALE){
+  node.classList.add('exporting');
+  const width = 1011; // exact CR80 width @300DPI
+  const height = 638; // exact CR80 height @300DPI
+  const dataUrl = await domtoimage.toPng(node,{
+    quality:1,bgcolor:'#ffffff',
+    width:width*scale,
+    height:height*scale,
+    style:{
+      width: width+"px",
+      height: height+"px",
+      transform:`scale(${scale})`,
+      transformOrigin:'top left',
+      boxShadow:'none',filter:'none'
+    },
+    cacheBust:true
+  });
+  node.classList.remove('exporting');
+  return dataUrl;
+}
+
+/* PDF CR80 exact physical size */
+async function nodeToCR80Pdf(node){
+  node.classList.add('exporting');
+  const pxPerMM=PDF_DPI/25.4;
+  const targetW=Math.round(CR80_W_MM*pxPerMM), targetH=Math.round(CR80_H_MM*pxPerMM);
+  // Render at 300 DPI exact
+  const dataUrl=await domtoimage.toPng(node,{
+    quality:1,bgcolor:'#ffffff',
+    width:targetW,
+    height:targetH,
+    style:{ width: targetW+"px", height: targetH+"px", transform:'none', boxShadow:'none', filter:'none' },
+    cacheBust:true
+  });
+  const { jsPDF } = window.jspdf;
+  const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:[CR80_W_MM,CR80_H_MM]});
+  pdf.addImage(dataUrl,'PNG',0,0,CR80_W_MM,CR80_H_MM,undefined,'SLOW');
+  node.classList.remove('exporting');
+  return pdf;
+}
+
+/* ===== Security SVG (ASCII-only to avoid RTL issues) ===== */
+function drawSecurity(svgEl, col='#b7fffb'){
+  while(svgEl.firstChild) svgEl.removeChild(svgEl.firstChild);
+  const NS="http://www.w3.org/2000/svg";
+
+  const gLines=document.createElementNS(NS,'g');
+  gLines.setAttribute('stroke',col);
+  gLines.setAttribute('stroke-width','0.6');
+  gLines.setAttribute('fill','none');
+  gLines.setAttribute('opacity','.52');
+
+  function petal(cx,cy,R,r,rot,strokeCol){
+    let d="";
+    for(let t=0;t<=720;t+=3){
+      const a=t*Math.PI/180;
+      const x=cx+Math.cos(a*3+rot)*R+Math.cos(a*7)*r;
+      const y=cy+Math.sin(a*3+rot)*R+Math.sin(a*7)*r;
+      d += (t===0?"M":"L") + x + " " + y + " ";
+    }
+    const p=document.createElementNS(NS,'path');
+    p.setAttribute('d',d);
+    p.setAttribute('stroke',strokeCol||col);
+    gLines.appendChild(p);
+  }
+
+  for(let i=0;i<5;i++){ petal(320,320,58+10*i,20,i*0.35,'#d8ffff'); }
+  for(let i=0;i<5;i++){ petal(700,260,92+8*i,16,i*0.22,'#c5fffb'); }
+  svgEl.appendChild(gLines);
+
+  const gDots=document.createElementNS(NS,'g');
+  gDots.setAttribute('fill','#eafdfb');
+  gDots.setAttribute('opacity','.9');
+  for(let i=0;i<150;i++){
+    const a=Math.random()*Math.PI*2, R=60+Math.random()*260;
+    const x=360+Math.cos(a)*R, y=300+Math.sin(a)*R;
+    const c=document.createElementNS(NS,'circle');
+    c.setAttribute('cx',x); c.setAttribute('cy',y);
+    c.setAttribute('r',Math.random()*0.9+0.2);
+    gDots.appendChild(c);
+  }
+  svgEl.appendChild(gDots);
+}
+
+/* Plan meta */
+function planMeta(code){
+  switch(code){
+    case 'P10x30': return {name:'Power Saver', uses:30, price:10, color:getComputedStyle(document.documentElement).getPropertyValue('--power').trim()};
+    case 'P5x10':  return {name:'Saver card',  uses:10, price:5,  color:getComputedStyle(document.documentElement).getPropertyValue('--saver').trim()};
+    default:       return {name:'Trial card',  uses:1,  price:1,  color:getComputedStyle(document.documentElement).getPropertyValue('--trial').trim()};
+  }
+}
+
+/* Issue one */
+document.getElementById('issue').addEventListener('click', async ()=>{
+  const buyer_name=(document.getElementById('buyer_name').value||"").trim()||null;
+  const buyer_phone=(document.getElementById('buyer_phone').value||"").trim()||null;
+  const buyer_address=(document.getElementById('buyer_address').value||"").trim()||null;
+  const plan_code=document.getElementById('plan_code').value;
+  const expires_days=Math.max(1,parseInt(document.getElementById('expires_days').value||"90",10));
+  const admin_secret=document.getElementById('admin_secret').value;
+  const logo_url=(document.getElementById('logo_url').value||"").trim();
+  if(!admin_secret){ alert('Enter admin secret'); return; }
+  if(ADMIN_SECRET_HINT && admin_secret!==ADMIN_SECRET_HINT){ if(!confirm('Admin secret differs from the recommended value. Continue?')) return; }
+
+  const { data, error } = await sb.rpc('admin_issue_card',{
+    p_secret:admin_secret,
+    p_buyer_name:buyer_name,
+    p_buyer_phone:buyer_phone,
+    p_buyer_address:buyer_address,
+    p_expires_in_days:expires_days,
+    p_plan_code:plan_code
+  });
+  if(error){ console.error(error); alert('Issuing failed. Check secret / DB.'); return; }
+
+  const rec=Array.isArray(data)?(data[0]||{}):(data||{});
+  const token=rec.token||rec.v_token||'';
+  const expiresAt=rec.expires_at||rec.v_expires_at||(Date.now()+expires_days*24*3600*1000);
+  const plan=rec.plan_code||plan_code||'SINGLE';
+  const meta=planMeta(plan);
+  const uses_limit=rec.uses_limit ?? meta.uses;
+  const price_usd=rec.price_usd ?? meta.price;
+  const planColor=rec.color_hex || meta.color;
+
+  document.documentElement.style.setProperty('--plan',planColor);
+  document.getElementById('planRibbon').textContent =
+    plan==='P10x30' ? 'Power Saver — 30 uses · $10' :
+    plan==='P5x10'  ? 'Saver card — 10 uses · $5'  :
+                      'Trial card — 1 use · $1';
+
+  if(logo_url){
+    const img=document.getElementById('cardLogo');
+    img.src=logo_url; img.onerror=()=>{ img.src='https://dummyimage.com/120x40/16c6be/ffffff&text=DISCOUNTY'; };
+  }
+
+  const scanUrl=SCAN_BASE+'?t='+encodeURIComponent(token);
+  const serial=token ? token.slice(-8).toUpperCase() : '—';
+
+  document.getElementById('result').style.display='flex';
+  const link=document.getElementById('scan_link'); link.textContent=scanUrl; link.href=scanUrl;
+
+  const qrPrevWrap=document.getElementById('qrcode'); qrPrevWrap.innerHTML='';
+  new QRCode(qrPrevWrap,{text:scanUrl,width:180,height:180,correctLevel:QRCode.CorrectLevel.M,colorDark:'#111',colorLight:'#fff'});
+  document.getElementById('downloadQR').onclick=()=>{
+    const c=qrPrevWrap.querySelector('canvas');
+    const src=c?c.toDataURL('image/png'):qrPrevWrap.querySelector('img').src;
+    const a=document.createElement('a'); a.href=src; a.download='discounty-qr-'+serial+'.png'; a.click();
+  };
+  document.getElementById('waLink').href='https://wa.me/?text='+encodeURIComponent('Your Discounty card 🎉\nScan to use:\n'+scanUrl);
+
+  const kv=document.getElementById('kv');
+  kv.innerHTML =
+    '<dt>Buyer</dt><dd dir="auto">'+(buyer_name ?? '—')+'</dd>'+
+    '<dt>Phone</dt><dd dir="ltr">'+(buyer_phone ?? '—')+'</dd>'+
+    '<dt>Address</dt><dd dir="auto">'+(buyer_address ?? '—')+'</dd>'+
+    '<dt>Plan</dt><dd>'+meta.name+'</dd>'+
+    '<dt>Use limit</dt><dd>'+uses_limit+' '+(uses_limit>1?'times':'time')+'</dd>'+
+    '<dt>Price</dt><dd>$'+price_usd+'</dd>'+
+    '<dt>Issued on</dt><dd>'+fmtDate(Date.now())+'</dd>'+
+    '<dt>Expires on</dt><dd>'+fmtDate(expiresAt)+'</dd>'+
+    '<dt>Serial</dt><dd style="font-family:ui-monospace,monospace" dir="ltr">'+serial+'</dd>';
+
+  makeQRToImg(document.getElementById('qrImg'),scanUrl,148);
+  document.getElementById('serialChip').textContent='SN: '+serial;
+
+  drawSecurity(document.getElementById('secSvg'),'#b7fffb');
+  document.getElementById('microbelt').textContent =
+    '• DISCOUNTY • SECURE • SN:'+serial+' • www.discountycard.com • SECURE • SN:'+serial+' • DISCOUNTY •';
+
+  const front=document.getElementById('front');
+  front.style.display='block';
+  document.getElementById('exportBtns').style.display='flex';
+
+  await waitAssetsReady(front);
+  front.classList.add('freeze');
+
+  document.getElementById('dlPng').onclick=async()=>{
+    await waitAssetsReady(front);
+    const dataUrl=await nodeToPngExact(front, PNG_SCALE);
+    const a=document.createElement('a'); a.href=dataUrl; a.download='discounty-front-'+serial+'.png'; a.click();
+  };
+  document.getElementById('dlPdf').onclick=async()=>{
+    await waitAssetsReady(front);
+    const pdf=await nodeToCR80Pdf(front);
+    pdf.save('discounty-front-'+serial+'.pdf');
+  };
+});
+
+/* Batch */
+document.getElementById('batch50').addEventListener('click', async ()=>{
+  const admin_secret=document.getElementById('admin_secret').value;
+  const plan_code=document.getElementById('plan_code').value;
+  const expires_days=Math.max(1,parseInt(document.getElementById('expires_days').value||"90",10));
+  if(!admin_secret){ alert('Enter admin secret'); return; }
+
+  const { data, error } = await sb.rpc('admin_issue_batch',{
+    p_secret:admin_secret,p_plan_code:plan_code,p_qty:50,p_prefix:'DCY-',p_expires_in_days:expires_days,p_start_from:1
+  });
+  if(error){ console.error(error); alert('Batch issuing failed'); return; }
+
+  const list=Array.isArray(data)?data:[];
+  const wrap=document.getElementById('result'); wrap.style.display='flex';
+
+  let container=document.getElementById('batchList');
+  if(!container){
+    container=document.createElement('div');
+    container.id='batchList';
+    container.style.maxHeight='360px'; container.style.overflow='auto'; container.style.padding='8px 0';
+    wrap.appendChild(container);
+  }
+
+  container.innerHTML =
+    '<div style="font-weight:900;margin-bottom:6px">Created '+list.length+' cards:</div>'+
+    list.map(r=>{
+      const t=r.token, serial=t.slice(-8).toUpperCase();
+      const scanUrl=SCAN_BASE+'?t='+encodeURIComponent(t);
+      const id='qrbtn-'+serial;
+      return '<div style="font-size:13px;display:flex;gap:8px;align-items:center;margin:4px 0">'+
+             '<span class="h-badge">#'+r.serial_no+'</span>'+
+             '<a href="'+scanUrl+'" target="_blank" rel="noopener">'+t.slice(0,6)+'…'+t.slice(-6)+'</a>'+
+             '<button class="btn btn--ghost" id="'+id+'">QR</button>'+
+             '</div>';
+    }).join('');
+
+  list.forEach(r=>{
+    const t=r.token, serial=t.slice(-8).toUpperCase();
+    const scanUrl=SCAN_BASE+'?t='+encodeURIComponent(t);
+    const btn=document.getElementById('qrbtn-'+serial);
+    if(btn){
+      btn.onclick=()=>{
+        const tmp=document.createElement('div');
+        new QRCode(tmp,{text:scanUrl,width:180,height:180,correctLevel:QRCode.CorrectLevel.M,colorDark:'#111',colorLight:'#fff'});
+        const canvas=tmp.querySelector('canvas');
+        const src=canvas?canvas.toDataURL('image/png'):tmp.querySelector('img').src;
+        const a=document.createElement('a'); a.href=src; a.download='discounty-qr-'+serial+'.png'; a.click();
+      };
+    }
+  });
+});
+</script>
+</body>
+</html>
